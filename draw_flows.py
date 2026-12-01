@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""用 matplotlib 画 XRouter「冻结版 vs 我实现版」两条 query 流转图。"""
+"""用 matplotlib 画新实现（LinUCB 替换 bandit）的 query 流转图。"""
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -8,8 +8,6 @@ from matplotlib.patches import FancyBboxPatch
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "SimSun", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 
-BLUE = "#2b6cb0"
-BLUE_FILL = "#e8f1fb"
 ORANGE = "#c05621"
 ORANGE_FILL = "#fdf1e7"
 GRAY = "#444"
@@ -60,16 +58,7 @@ def draw_flow(filename, title, nodes, loop_to, color, fill):
     print("saved", filename)
 
 
-frozen = [
-    "query（格式化 prompt）",
-    "① classify_heuristic\n-> tier1（SIMPLE ~ REASONING）",
-    "② bandit: choose_tier\n3-gram 检索相似历史题\n邻居<5 -> cold 不动；优势>0.3 -> override 档位",
-    "③ decide_by_tier(tier2, MEDIUM)\ntier <= MEDIUM -> 端侧；否则 -> 云侧",
-    "④ 端侧 27B / 云侧 DeepSeek",
-    "⑤ observe\nreport_observation(text, tier, 对错, cost) 入库",
-]
-
-mine = [
+flow = [
     "query（格式化 prompt）",
     "① featurize(prompt)\n-> hashed n-gram 特征 x\n（classifier -> tier 仅日志，不进决策）",
     "② LinUCB（臂 = edge / cloud）\nUCB = x·θ + α·sqrt(x A^-1 x)\npropensity floor -> 采样 arm",
@@ -78,5 +67,5 @@ mine = [
     "⑤ observe(quality, cost)\nreward = quality - λ·cost\nLinUCB.update(x, arm)",
 ]
 
-draw_flow("docs/flow_xrouter_frozen.png", "冻结 XRouter：query 流转", frozen, loop_to=1, color=BLUE, fill=BLUE_FILL)
-draw_flow("docs/flow_xrouter_mine.png", "我实现的（当前 router.py）：query 流转", mine, loop_to=1, color=ORANGE, fill=ORANGE_FILL)
+draw_flow("docs/flow_xrouter_mine.png", "XRouter-bandit 新实现：query 流转", flow,
+          loop_to=1, color=ORANGE, fill=ORANGE_FILL)
