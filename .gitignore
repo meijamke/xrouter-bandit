@@ -3,3 +3,7 @@ __pycache__/
 .venv/
 .pytest_cache/
 *.egg-info/
+
+# 本地对拍（不发布）
+plot_pareto.py
+docs/pareto_frontier.png
