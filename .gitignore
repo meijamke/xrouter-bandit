@@ -6,4 +6,6 @@ __pycache__/
 
 # 本地对拍（不发布）
 plot_pareto.py
-docs/pareto_frontier.png
+eval_capability.py
+docs/pareto_*.png
+docs/路由算法对比分析.md
