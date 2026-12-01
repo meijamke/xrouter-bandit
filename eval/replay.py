@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
-"""工单⑥：离线回放 + 汇总 + 反事实最优阈值 C*。"""
+"""工单⑥：离线回放 + 汇总。
+
+（「旧 XRouter / 反事实最优阈值 C*」等对拍只在本地进行，不随本仓库发布。）
+"""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
-from arms import capability_threshold
 from eval.matrix import AnswerMatrix
 
 
@@ -64,21 +66,3 @@ def summarize(rows: List[ReplayRow], name: str = "") -> Dict:
         "tier": {t: {"count": c, "correct": s, "false_esc": f, "missed_esc": m}
                  for t, (c, s, f, m) in tier_stat.items()},
     }
-
-
-def true_capability(matrix: AnswerMatrix, tier_fn: Callable[[str], str], *,
-                    quality_gate: float = 0.7, tolerance: float = 0.05) -> str:
-    """反事实最优阈值 C*：由两侧答案矩阵算每 tier 端/云质量，再单调收口。"""
-    eq_sum: Dict[str, float] = defaultdict(float)
-    cq_sum: Dict[str, float] = defaultdict(float)
-    eq_n: Dict[str, int] = defaultdict(int)
-    cq_n: Dict[str, int] = defaultdict(int)
-    for q in matrix.ordered():
-        t = tier_fn(q.prompt)
-        eq_sum[t] += q.edge.quality
-        cq_sum[t] += q.cloud.quality
-        eq_n[t] += 1
-        cq_n[t] += 1
-    edge_q = {t: eq_sum[t] / eq_n[t] for t in eq_n if eq_n[t] > 0}
-    cloud_q = {t: cq_sum[t] / cq_n[t] for t in cq_n if cq_n[t] > 0}
-    return capability_threshold(edge_q, cloud_q, quality_gate=quality_gate, tolerance=tolerance)

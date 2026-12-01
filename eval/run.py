@@ -1,27 +1,21 @@
 # -*- coding: utf-8 -*-
-"""工单⑥ CLI：对真实 LLMRouterBench 答案矩阵跑离线回放 + 对照基线。
+"""工单⑥ CLI：对真实 LLMRouterBench 答案矩阵跑离线回放 + 通用基线。
 
 用法：``python -m eval.run --data-root D:\\dsh_space\\LLMRouterBench``
+（旧 XRouter 对拍仅在本地进行，不随本仓库发布。）
 """
 from __future__ import annotations
 
 import argparse
 
 from bandit_lin import LinUCB
-from eval.legacy_xrouter import classify_prompt
 from eval.matrix import load_llmrouterbench
-from eval.policies import (FixedSidePolicy, OraclePolicy, RandomPolicy, RouterPolicy,
-                           XRouterStaticPolicy)
-from eval.replay import replay, summarize, true_capability
+from eval.policies import FixedSidePolicy, OraclePolicy, RandomPolicy, RouterPolicy
+from eval.replay import replay, summarize
 from eval.report import render_report
-from router import BanditRouter
+from router import BanditRouter, default_classifier
 
 DIM = 256
-
-
-def tier_fn(prompt: str) -> str:
-    """旧 XRouter 启发式分类（自包含重实现，与旧 XRouter 一致）。"""
-    return classify_prompt(prompt)
 
 
 def main() -> None:
@@ -36,12 +30,11 @@ def main() -> None:
 
     router = BanditRouter(
         LinUCB(["edge", "cloud"], args.dim, alpha=1.0, propensity_floor=0.05, rng=0),
-        classifier=tier_fn, dim=args.dim, lam=args.lam)
+        classifier=default_classifier, dim=args.dim, lam=args.lam)
     router_policy = RouterPolicy(router)
 
     baselines = {
         "新LinUCB": router_policy,
-        "旧XRouter无bandit": XRouterStaticPolicy(),
         "端侧单模型": FixedSidePolicy("edge"),
         "云侧单模型": FixedSidePolicy("cloud"),
         "Oracle(上界)": OraclePolicy(),
@@ -51,12 +44,10 @@ def main() -> None:
     results = []
     for name, policy in baselines.items():
         print(f"[run] {name}", flush=True)
-        rows = replay(matrix, policy, tier_fn=tier_fn)
+        rows = replay(matrix, policy, tier_fn=default_classifier)
         results.append(summarize(rows, name=name))
 
-    c_star = true_capability(matrix, tier_fn)
-    learned_c = router_policy.learned_capability()
-    print(render_report(results, true_c_star=c_star, learned_c=learned_c))
+    print(render_report(results))
 
 
 if __name__ == "__main__":

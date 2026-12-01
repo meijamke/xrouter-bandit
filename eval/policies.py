@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
-"""工单⑥：离线回放用「决策策略」（新 LinUCB 路由 + 旧 XRouter 无 bandit 基线 + Oracle/Random/固定侧）。
+"""工单⑥：离线回放用「决策策略」（新 LinUCB 路由 + Oracle/Random/固定侧 通用基线）。
 
-「旧 XRouter 带 bandit」基线依赖冻结基线 ``xrouter/bandit.py``（MiniPC PR#11 移植，不随本仓库发布），
-其「空转」（带/不带 bandit 几乎无差别）已由历史回放记录佐证，故本仓库只保留「旧 XRouter 无 bandit」静态基线。
+「旧 XRouter（无/带 bandit）」对拍基线只在本地使用，不随本仓库发布。
 """
 from __future__ import annotations
 
@@ -10,8 +9,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from arms import tier_rank
-from eval.legacy_xrouter import classify_heuristic
 from router import RouteDecision
 
 
@@ -40,24 +37,6 @@ class RouterPolicy:
         d = RouteDecision(tier=step.tier, side=step.side, features=step.features,
                           realized_propensity=step.propensity, scores={}, cost=cost)
         self.router.observe(d, quality, cost=cost)
-
-    def learned_capability(self, **kw):
-        return self.router.current_capability(**kw)
-
-
-class XRouterStaticPolicy:
-    """旧 XRouter 无 bandit：classify_heuristic → tier≤MEDIUM ? edge : cloud。"""
-
-    def __init__(self, capability: str = "MEDIUM") -> None:
-        self.capability = capability
-
-    def decide(self, q):
-        tier = classify_heuristic([{"role": "user", "content": q.prompt}])
-        side = "edge" if tier_rank(tier) <= tier_rank(self.capability) else "cloud"
-        return Step(side=side, tier=tier, propensity=1.0)
-
-    def observe(self, q, step, quality, cost):
-        return None
 
 
 class OraclePolicy:

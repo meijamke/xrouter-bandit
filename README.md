@@ -7,6 +7,7 @@
 - `bandit_lin.py` / `features.py` / `arms.py` / `reward.py` / `router.py` / `logstore.py`：改造后的 LinUCB 路由核心。
 - `eval/`：离线回放 + OPE（IPS/SNIPS/DR）验收。
 - `xrouter/`（冻结基线 = MiniPC PR#11 移植）：**不随本仓库发布，仅本地用于对拍**。
+- 「新旧对拍」（旧 XRouter 基线 / 反事实 C* 阈值）**仅在本地进行，不进发布仓**。
 
 ## 快速自测
 
