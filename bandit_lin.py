@@ -56,17 +56,18 @@ class _RidgeBandit:
         self._rng = rng if isinstance(rng, np.random.Generator) else np.random.default_rng(rng)
         eye = np.eye(self.dim)
         self._A: Dict[str, np.ndarray] = {a: self.lam_reg * eye.copy() for a in arms}
+        self._Ainv: Dict[str, np.ndarray] = {a: eye.copy() / self.lam_reg for a in arms}  # A⁻¹ = I/λ_reg
         self._b: Dict[str, np.ndarray] = {a: np.zeros(self.dim) for a in arms}
         self._pulls: Dict[str, int] = {a: 0 for a in arms}
 
     # ---- 后验 ----
     def theta(self, arm: str) -> np.ndarray:
-        """θ̂_a = A_a⁻¹ b_a。"""
-        return np.linalg.solve(self._A[arm], self._b[arm])
+        """θ̂_a = A_a⁻¹ b_a（用增量维护的 A⁻¹）。"""
+        return self._Ainv[arm] @ self._b[arm]
 
     def a_inv(self, arm: str) -> np.ndarray:
-        """A_a⁻¹（UCB / Thompson 协方差用）。"""
-        return np.linalg.inv(self._A[arm])
+        """A_a⁻¹（增量维护，无每次 O(d³) 求逆）。"""
+        return self._Ainv[arm]
 
     def pulls(self, arm: str) -> int:
         return self._pulls[arm]
@@ -80,9 +81,16 @@ class _RidgeBandit:
         if xv.shape != (self.dim,):
             raise ValueError(f"特征维度应为 {self.dim}，得到 {xv.shape}")
         A = self._A[arm]
-        b = self._b[arm]
-        self._A[arm] = self.gamma * A + (1.0 - self.gamma) * self.lam_reg * np.eye(self.dim) + np.outer(xv, xv)
-        self._b[arm] = self.gamma * b + float(reward) * xv
+        A_new = self.gamma * A + (1.0 - self.gamma) * self.lam_reg * np.eye(self.dim) + np.outer(xv, xv)
+        self._A[arm] = A_new
+        # A⁻¹ 增量维护：γ=1 用 Sherman-Morrison（O(d²)）；γ<1 含对角平移，显式重求逆
+        if self.gamma >= 1.0 - 1e-12:
+            Ainv = self._Ainv[arm]
+            v = Ainv @ xv
+            self._Ainv[arm] = Ainv - np.outer(v, v) / (1.0 + float(xv @ v))
+        else:
+            self._Ainv[arm] = np.linalg.inv(A_new)
+        self._b[arm] = self.gamma * self._b[arm] + float(reward) * xv
         self._pulls[arm] += 1
 
     # ---- 采样辅助 ----

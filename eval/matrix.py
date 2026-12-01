@@ -24,7 +24,8 @@ class Query:
     key: Tuple[str, int]
     dataset: str
     index: int
-    prompt: str
+    prompt: str          # 完整格式化题干（供分类器分档）
+    origin_query: str    # 原始题目（供 featurize，信号更干净）
     edge: Outcome
     cloud: Outcome
 
@@ -61,9 +62,10 @@ def load_llmrouterbench(data_root: str, edge_model: str = EDGE_MODEL,
             for r in data.get("records", []):
                 key = (ds, r["index"])
                 prompt = str(r.get("prompt") or r.get("origin_query") or "")
+                query = str(r.get("origin_query") or r.get("prompt") or "")
                 quality = 1.0 if float(r.get("score", 0.0) or 0.0) > 0 else 0.0
                 cost = float(r.get("cost", 0.0) or 0.0)
-                recs[key] = (quality, cost, prompt)
+                recs[key] = (quality, cost, prompt, query)
         return recs
 
     edge = load(edge_model)
@@ -71,9 +73,10 @@ def load_llmrouterbench(data_root: str, edge_model: str = EDGE_MODEL,
     queries: List[Query] = []
     for key in sorted(set(edge) & set(cloud)):
         ds, idx = key
-        eq, ec, ep = edge[key]
-        cq, cc, cp = cloud[key]
+        eq, ec, ep, eqry = edge[key]
+        cq, cc, cp, cqry = cloud[key]
         queries.append(Query(key=key, dataset=ds, index=idx, prompt=ep or cp,
+                             origin_query=eqry or cqry,
                              edge=Outcome(eq, ec), cloud=Outcome(cq, cc)))
     return AnswerMatrix(queries)
 
@@ -94,6 +97,7 @@ def synthetic_matrix(n: int = 2000, seed: int = 0) -> AnswerMatrix:
         c_ok = 1.0 if rng.random() < c_p else 0.0
         prompt = f"[{ds}] query {i} " + ("lorem " * i)
         queries.append(Query(key=(ds, i), dataset=ds, index=i, prompt=prompt,
+                             origin_query=prompt,
                              edge=Outcome(e_ok, 0.0), cloud=Outcome(c_ok, 0.002)))
     return AnswerMatrix(queries)
 

@@ -22,11 +22,10 @@ def fnv1a(text: str) -> int:
 
 
 def char_ngrams(text: str, n: int) -> list:
-    """按码点取 char n-gram；整串不足 n 码点时整串一个 gram。"""
-    chars = list(text)
-    if len(chars) < n:
+    """按码点取 char n-gram（直接字符串切片，快）；整串不足 n 码点时整串一个 gram。"""
+    if len(text) < n:
         return [text] if text else []
-    return ["".join(chars[i:i + n]) for i in range(len(chars) - n + 1)]
+    return [text[i:i + n] for i in range(len(text) - n + 1)]
 
 
 def _normalize(text: str) -> str:

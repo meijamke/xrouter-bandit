@@ -63,9 +63,10 @@ class BanditRouter:
         self.log = LogStore()
         self._tier_tally = defaultdict(lambda: {"edge": [0, 0], "cloud": [0, 0]})  # [wins, pulls]
 
-    def route(self, prompt: str) -> RouteDecision:
+    def route(self, prompt: str, query: Optional[str] = None) -> RouteDecision:
+        """``prompt`` 供分类器分档；``query``（原始题目）供 featurize，缺省回退 prompt。"""
         tier = self.classifier(prompt)
-        x = featurize(prompt, dim=self.dim)
+        x = featurize(query if query is not None else prompt, dim=self.dim)
         d = self.policy.decide(x)
         side = d.arm
         cost = estimate_cost(side, prompt, self.pricing)

@@ -30,7 +30,7 @@ class RouterPolicy:
         self.router = router
 
     def decide(self, q):
-        d = self.router.route(q.prompt)
+        d = self.router.route(q.prompt, q.origin_query)
         return Step(side=d.side, tier=d.tier, propensity=d.realized_propensity, features=d.features)
 
     def observe(self, q, step, quality, cost):
