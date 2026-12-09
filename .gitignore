@@ -4,11 +4,22 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 
+# benchmark 评测：vendor 的 LLMRouterBench 数据（217MB，git lfs 来的，不提交）
+bench/vendor/data/
+# 评测结果 + 日志（运行时生成，不提交）
+bench/results/
+bench/logs/
+
 # 本地对拍（不发布）
 plot_pareto.py
 eval_capability.py
 embed_eval.py
+probe_concurrency.py
+probe_hard_latency.py
+draw_compare.py
+eval_split.py
 docs/pareto_*.png
+docs/flow_compare*.png
 docs/_*.npy
 docs/路由算法对比分析.md
 eval/评估计划.md
