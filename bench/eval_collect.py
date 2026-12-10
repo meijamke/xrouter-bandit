@@ -22,6 +22,21 @@ from pathlib import Path
 import numpy as np
 from openai import OpenAI
 
+
+def _load_api_key() -> str:
+    """云侧 API key：优先环境变量 DEEPSEEK_FLASH_API_KEY，其次 bench/.env（不进 git）。"""
+    k = os.environ.get("DEEPSEEK_FLASH_API_KEY", "").strip()
+    if k:
+        return k
+    env_file = Path(__file__).resolve().parent / ".env"
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith("DEEPSEEK_FLASH_API_KEY="):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
 LLMRB = Path(__file__).resolve().parent / "vendor"  # 本仓 bench/vendor 的 LLMRouterBench 评估框架
 os.chdir(LLMRB)  # evaluator 用相对路径 data/...，需在 vendor 根目录
 sys.path.insert(0, str(LLMRB))
@@ -29,10 +44,10 @@ sys.path.insert(0, str(LLMRB))
 # LLM 判分器（judge）：默认 172.30.4.29 不可达，改指云侧可用的 DeepSeek-V4-Pro
 os.environ.setdefault("GRADER_MODEL_NAME", "DeepSeek-V4-Pro")
 os.environ.setdefault("GRADER_BASE_URL", "https://113.46.219.251/v1")
-os.environ.setdefault("GRADER_API_KEY", "sk-KhTWXAGh_sjJdEZss5W2Hg")
+os.environ.setdefault("GRADER_API_KEY", _load_api_key())
 os.environ.setdefault("ARENA_GRADER_MODEL_NAME", "DeepSeek-V4-Pro")
 os.environ.setdefault("ARENA_GRADER_BASE_URL", "https://113.46.219.251/v1")
-os.environ.setdefault("ARENA_GRADER_API_KEY", "sk-KhTWXAGh_sjJdEZss5W2Hg")
+os.environ.setdefault("ARENA_GRADER_API_KEY", _load_api_key())
 
 from evaluation.factory import EvaluatorFactory  # noqa: E402
 
@@ -43,7 +58,7 @@ MODELS = {
                  model="/Users/jiuwen/Models/Qwen3.8-27B-4bit", api_key="EMPTY"),
     "cloud": dict(base_url="https://113.46.219.251/v1",
                   model="DeepSeek-V4.1-Flash-1017",
-                  api_key="sk-KhTWXAGh_sjJdEZss5W2Hg"),
+                  api_key=_load_api_key()),
 }
 
 # (dataset_id, split, 采样数, 超时秒) —— 慢集 100，其余 200

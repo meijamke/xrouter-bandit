@@ -9,6 +9,9 @@ bench/vendor/data/
 # 评测结果 + 日志（运行时生成，不提交）
 bench/results/
 bench/logs/
+# 密钥（不进 git）
+.env
+bench/.env
 
 # 本地对拍（不发布）
 plot_pareto.py
