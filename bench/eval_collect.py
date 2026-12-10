@@ -25,6 +25,15 @@ from openai import OpenAI
 LLMRB = Path(__file__).resolve().parent / "vendor"  # 本仓 bench/vendor 的 LLMRouterBench 评估框架
 os.chdir(LLMRB)  # evaluator 用相对路径 data/...，需在 vendor 根目录
 sys.path.insert(0, str(LLMRB))
+
+# LLM 判分器（judge）：默认 172.30.4.29 不可达，改指云侧可用的 DeepSeek-V4-Pro
+os.environ.setdefault("GRADER_MODEL_NAME", "DeepSeek-V4-Pro")
+os.environ.setdefault("GRADER_BASE_URL", "https://113.46.219.251/v1")
+os.environ.setdefault("GRADER_API_KEY", "sk-KhTWXAGh_sjJdEZss5W2Hg")
+os.environ.setdefault("ARENA_GRADER_MODEL_NAME", "DeepSeek-V4-Pro")
+os.environ.setdefault("ARENA_GRADER_BASE_URL", "https://113.46.219.251/v1")
+os.environ.setdefault("ARENA_GRADER_API_KEY", "sk-KhTWXAGh_sjJdEZss5W2Hg")
+
 from evaluation.factory import EvaluatorFactory  # noqa: E402
 
 RESULTS = Path(__file__).resolve().parent / "results"
