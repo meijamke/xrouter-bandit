@@ -63,10 +63,14 @@ class BanditRouter:
         self.log = LogStore()
         self._tier_tally = defaultdict(lambda: {"edge": [0, 0], "cloud": [0, 0]})  # [wins, pulls]
 
-    def route(self, prompt: str, query: Optional[str] = None) -> RouteDecision:
-        """``prompt`` 供分类器分档；``query``（原始题目）供 featurize，缺省回退 prompt。"""
+    def route(self, prompt: str) -> RouteDecision:
+        """输入完整 ``prompt``（含固定前缀/system/few-shot/历史）。
+
+        决策链：classifier(prompt) 判难度 tier（仅日志/归因）→ featurize(prompt) 取
+        全 prompt 特征 → policy.decide(x) 决定端/云。固定前缀是各 query 共有的常量成分，
+        在线性模型里作为共模量被吸收，不干扰逐题区分。"""
         tier = self.classifier(prompt)
-        x = featurize(query if query is not None else prompt, dim=self.dim)
+        x = featurize(prompt, dim=self.dim)
         d = self.policy.decide(x)
         side = d.arm
         cost = estimate_cost(side, prompt, self.pricing)
