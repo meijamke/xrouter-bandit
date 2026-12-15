@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """XRouterBanditBench 评测采集：端侧 jiuwen 27B + 云侧 DeepSeek-V4.1-Flash，20 数据集，断点续跑。
 
-- 端侧：http://192.168.3.5:8081/v1  /Users/jiuwen/Models/Qwen3.8-27B-4bit
-- 云侧：https://113.46.219.251/v1  DeepSeek-V4.1-Flash-1017
+- 端侧：见 bench/.env 的 EDGE_BASE_URL（jiuwen 27B）
+- 云侧：见 bench/.env 的 CLOUD_BASE_URL（DeepSeek-V4.1-Flash-1017）
 - 采样：慢集 100 / 其余 200（种子 42）；逐数据集超时；并发 3；逐题落盘续跑
 - timeout 单独标记（is_correct=None），不记入对错
 
@@ -46,12 +46,12 @@ LLMRB = Path(__file__).resolve().parent / "vendor"  # 本仓 bench/vendor 的 LL
 os.chdir(LLMRB)  # evaluator 用相对路径 data/...，需在 vendor 根目录
 sys.path.insert(0, str(LLMRB))
 
-# LLM 判分器（judge）：默认 172.30.4.29 不可达，改指云侧可用的 DeepSeek-V4-Pro
+# LLM 判分器（judge）：默认内网判分端点不可达，改指云侧 DeepSeek-V4-Pro（baseurl 见 .env）
 os.environ.setdefault("GRADER_MODEL_NAME", "DeepSeek-V4-Pro")
-os.environ.setdefault("GRADER_BASE_URL", "https://113.46.219.251/v1")
+os.environ.setdefault("GRADER_BASE_URL", _load_env("CLOUD_BASE_URL"))
 os.environ.setdefault("GRADER_API_KEY", _load_api_key())
 os.environ.setdefault("ARENA_GRADER_MODEL_NAME", "DeepSeek-V4-Pro")
-os.environ.setdefault("ARENA_GRADER_BASE_URL", "https://113.46.219.251/v1")
+os.environ.setdefault("ARENA_GRADER_BASE_URL", _load_env("CLOUD_BASE_URL"))
 os.environ.setdefault("ARENA_GRADER_API_KEY", _load_api_key())
 
 from evaluation.factory import EvaluatorFactory  # noqa: E402
@@ -59,9 +59,9 @@ from evaluation.factory import EvaluatorFactory  # noqa: E402
 RESULTS = Path(__file__).resolve().parent / "results"
 
 MODELS = {
-    "edge": dict(base_url="http://192.168.3.5:8081/v1",
+    "edge": dict(base_url=_load_env("EDGE_BASE_URL"),
                  model="/Users/jiuwen/Models/Qwen3.8-27B-4bit", api_key="EMPTY"),
-    "cloud": dict(base_url="https://113.46.219.251/v1",
+    "cloud": dict(base_url=_load_env("CLOUD_BASE_URL"),
                   model="DeepSeek-V4.1-Flash-1017",
                   api_key=_load_api_key()),
 }
@@ -106,7 +106,8 @@ def sample_records(data, n, seed=42):
     return [recs[i] for i in idx]
 
 
-EDGE_SSH = dict(host="192.168.3.5", user="jiuwen", pwd=_load_env("JIUWEN_SSH_PWD"))
+EDGE_SSH = dict(host=_load_env("JIUWEN_SSH_HOST"), user=_load_env("JIUWEN_SSH_USER"),
+                pwd=_load_env("JIUWEN_SSH_PWD"))
 RESTART_EVERY = 1  # edge 每 1 题重启 27B（彻底清 Metal buffer，根治 499000 超限）
 
 

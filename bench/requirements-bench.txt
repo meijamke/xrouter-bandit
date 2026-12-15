@@ -1,0 +1,5 @@
+# bench/ 评测采集脚本的运行时依赖（eval_collect / probe_interference / clear_timeout）
+paramiko>=3.4
+openai>=1.40
+numpy>=1.26
+datasets>=2.20

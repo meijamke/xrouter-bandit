@@ -26,8 +26,8 @@ def _load_env(name):
 
 
 NODES = [
-    ("jiuwen", "192.168.3.5", "jiuwen", _load_env("JIUWEN_SSH_PWD")),
-    ("synco", "192.168.3.4", "synco", _load_env("SYNCO_SSH_PWD")),
+    ("jiuwen", _load_env("JIUWEN_SSH_HOST"), _load_env("JIUWEN_SSH_USER"), _load_env("JIUWEN_SSH_PWD")),
+    ("synco", _load_env("SYNCO_SSH_HOST"), _load_env("SYNCO_SSH_USER"), _load_env("SYNCO_SSH_PWD")),
 ]
 LOG = Path(__file__).resolve().parent / "logs" / "interference.md"
 
