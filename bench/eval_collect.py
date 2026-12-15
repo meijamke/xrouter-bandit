@@ -23,18 +23,23 @@ import numpy as np
 from openai import OpenAI
 
 
-def _load_api_key() -> str:
-    """云侧 API key：优先环境变量 DEEPSEEK_FLASH_API_KEY，其次 bench/.env（不进 git）。"""
-    k = os.environ.get("DEEPSEEK_FLASH_API_KEY", "").strip()
-    if k:
-        return k
+def _load_env(name: str) -> str:
+    """读环境变量或 bench/.env 里的一个值（不进 git）。"""
+    v = os.environ.get(name, "").strip()
+    if v:
+        return v
     env_file = Path(__file__).resolve().parent / ".env"
     if env_file.exists():
         for line in env_file.read_text(encoding="utf-8").splitlines():
             line = line.strip()
-            if line.startswith("DEEPSEEK_FLASH_API_KEY="):
+            if line.startswith(name + "="):
                 return line.split("=", 1)[1].strip()
     return ""
+
+
+def _load_api_key() -> str:
+    """云侧 API key（进 .env，不进 git）。"""
+    return _load_env("DEEPSEEK_FLASH_API_KEY")
 
 
 LLMRB = Path(__file__).resolve().parent / "vendor"  # 本仓 bench/vendor 的 LLMRouterBench 评估框架
@@ -101,13 +106,37 @@ def sample_records(data, n, seed=42):
     return [recs[i] for i in idx]
 
 
+EDGE_SSH = dict(host="192.168.3.5", user="jiuwen", pwd=_load_env("JIUWEN_SSH_PWD"))
+RESTART_EVERY = 1  # edge 每 1 题重启 27B（彻底清 Metal buffer，根治 499000 超限）
+
+
+def restart_edge_server():
+    """SSH 重启 27B mlx_lm.server；连不上则每 20 分钟重试（设备可能自愈），直到成功。"""
+    import paramiko
+    while True:
+        try:
+            c = paramiko.SSHClient()
+            c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            c.connect(EDGE_SSH["host"], username=EDGE_SSH["user"], password=EDGE_SSH["pwd"], timeout=20)
+            c.exec_command("pkill -f 'mlx_lm.server.*Qwen3.8-27B'", timeout=15)
+            time.sleep(3)
+            c.exec_command("nohup /opt/homebrew/bin/mlx_lm.server --model /Users/jiuwen/Models/Qwen3.8-27B-4bit "
+                           "--host 0.0.0.0 --port 8081 > ~/mlx-27b.log 2>&1 &", timeout=15)
+            c.close()
+            time.sleep(12)
+            return
+        except Exception as e:
+            print(f"  [edge] 重启 27B 失败（{type(e).__name__}），20 分钟后重试…", flush=True)
+            time.sleep(1200)
+
+
 def run_once(client, model, prompt, timeout):
     """返回 (output, latency, timed_out, prompt_tokens, completion_tokens)。超时/异常→timed_out。"""
     t0 = time.time()
     try:
         r = client.chat.completions.create(
             model=model, messages=[{"role": "user", "content": prompt}],
-            max_tokens=8192, timeout=timeout)
+            max_tokens=4096, timeout=timeout)
         u = r.usage
         pt = int(u.prompt_tokens) if u else 0
         ct = int(u.completion_tokens) if u else 0
@@ -169,13 +198,27 @@ def process_model(dataset_id, split, records, model_name, timeout, concurrency):
             "prompt_tokens": pt, "completion_tokens": ct,
         }
 
-    with out_path.open("a", encoding="utf-8") as f:
-        with ThreadPoolExecutor(max_workers=concurrency) as ex:
-            futs = [ex.submit(work, item) for item in todo]
-            for fut in as_completed(futs):
-                i, row = fut.result()
-                f.write(json.dumps(row, ensure_ascii=False) + "\n")
-                f.flush()
+    if model_name == "edge":
+        # 27B Metal buffer 会累积超限（499000），每 RESTART_EVERY 题重启一次清缓存
+        with out_path.open("a", encoding="utf-8") as f:
+            for start in range(0, len(todo), RESTART_EVERY):
+                chunk = todo[start:start + RESTART_EVERY]
+                print(f"  [edge] 重启 27B（第 {start + 1}/{len(todo)} 题前）", flush=True)
+                restart_edge_server()
+                with ThreadPoolExecutor(max_workers=concurrency) as ex:
+                    futs = [ex.submit(work, item) for item in chunk]
+                    for fut in as_completed(futs):
+                        i, row = fut.result()
+                        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                        f.flush()
+    else:
+        with out_path.open("a", encoding="utf-8") as f:
+            with ThreadPoolExecutor(max_workers=concurrency) as ex:
+                futs = [ex.submit(work, item) for item in todo]
+                for fut in as_completed(futs):
+                    i, row = fut.result()
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    f.flush()
     print(f"  [{model_name}] {dataset_id}/{split}: 完成 {len(todo)} 题", flush=True)
 
 
