@@ -22,6 +22,9 @@ from pathlib import Path
 import numpy as np
 from openai import OpenAI
 
+sys.path.insert(0, "D:/dsh_superagent")   # 共享设备互斥锁模块
+import device_lock as _dl  # noqa: E402
+
 
 def _load_env(name: str) -> str:
     """读环境变量或 bench/.env 里的一个值（不进 git）。"""
@@ -73,21 +76,33 @@ DATASETS = [
     ("gpqa", "test", 100, 1200),
     ("finqa", "test", 100, 480),
     ("mmlu", "test", 100, 360),
-    ("aime", "hybrid", 100, 300),
-    ("mbpp", "test", 200, 300),
-    ("humaneval", "test", 200, 180),
-    ("bbh", "test", 200, 180),
-    ("livemathbench", "test", 200, 180),
+    ("aime", "hybrid", 100, 1500),
+    ("mbpp", "test", 200, 600),
+    ("humaneval", "test", 200, 600),
+    ("bbh", "test", 200, 600),
+    ("livemathbench", "test", 200, 600),
     ("arcc", "test", 200, 180),
-    ("mathbench", "test", 200, 180),
-    ("math500", "test", 200, 180),
-    ("mmlupro", "test", 200, 180),
+    ("mathbench", "test", 200, 1200),
+    ("math500", "test", 200, 1200),
+    ("mmlupro", "test", 200, 900),
     ("simpleqa", "test", 200, 180),
     ("winogrande", "valid", 200, 180),
     ("meld", "test", 200, 180),
     ("emorynlp", "test", 200, 180),
-    ("arenahard", "test", 200, 180),
+    ("arenahard", "test", 200, 600),
 ]
+
+# edge 减采样上限：只减端侧题数（edge 跑 recs[:limit]，cloud 仍跑全量 recs），
+# 保持端/云同题对齐（recs[i] 在两侧是同一题）。不改 n——改 n 会让 numpy 随机采样整体偏移，导致错位。
+EDGE_LIMIT = {
+    "math500": 100,
+    "mathbench": 100,
+    "mmlupro": 100,
+    "bbh": 150,
+    "humaneval": 150,
+    "arenahard": 150,
+    "livemathbench": 100,
+}
 
 
 def _as_list(data):
@@ -112,7 +127,7 @@ RESTART_EVERY = 1  # edge 每 1 题重启 27B（彻底清 Metal buffer，根治 
 
 
 def restart_edge_server():
-    """SSH 重启 27B mlx_lm.server；连不上则每 20 分钟重试（设备可能自愈），直到成功。"""
+    """SSH 重启 27B mlx_lm.server；连不上则每 10 分钟重试（设备可能自愈），直到成功。"""
     import paramiko
     while True:
         try:
@@ -127,8 +142,8 @@ def restart_edge_server():
             time.sleep(12)
             return
         except Exception as e:
-            print(f"  [edge] 重启 27B 失败（{type(e).__name__}），20 分钟后重试…", flush=True)
-            time.sleep(1200)
+            print(f"  [edge] 重启 27B 失败（{type(e).__name__}），10 分钟后重试…", flush=True)
+            time.sleep(600)
 
 
 def run_once(client, model, prompt, timeout):
@@ -137,7 +152,7 @@ def run_once(client, model, prompt, timeout):
     try:
         r = client.chat.completions.create(
             model=model, messages=[{"role": "user", "content": prompt}],
-            max_tokens=4096, timeout=timeout)
+            max_tokens=8192, timeout=timeout)
         u = r.usage
         pt = int(u.prompt_tokens) if u else 0
         ct = int(u.completion_tokens) if u else 0
@@ -230,6 +245,13 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help=">0 时每集限题数（冒烟）")
     args = ap.parse_args()
 
+    # 设备互斥锁：jiuwen 若被其它 benchmark 占用则退出
+    _locked, _blocked = _dl.acquire("xrouter-bandit", ["jiuwen"], _dl.until_after(hours=12),
+                                    note="27B mlx 8081 评测")
+    if not _locked:
+        print("BLOCKED jiuwen 被占用：%s" % json.dumps(_blocked, ensure_ascii=False), flush=True)
+        return
+
     sel = {d.strip() for d in args.datasets.split(",") if d.strip()}
     for dataset_id, split, n, timeout in DATASETS:
         if sel and dataset_id not in sel:
@@ -242,7 +264,13 @@ def main():
             recs = recs[:args.limit]
         print(f"  载入 {len(recs)} 题", flush=True)
         for m in ("edge", "cloud"):
-            process_model(dataset_id, split, recs, m, timeout, args.concurrency)
+            if m == "edge":
+                lim = EDGE_LIMIT.get(dataset_id, len(recs))
+                process_model(dataset_id, split, recs[:lim], m, timeout, args.concurrency)
+            else:
+                process_model(dataset_id, split, recs, m, timeout, args.concurrency)
+
+    _dl.release("xrouter-bandit")
 
 
 if __name__ == "__main__":
