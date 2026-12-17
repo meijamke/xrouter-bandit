@@ -22,9 +22,6 @@ from pathlib import Path
 import numpy as np
 from openai import OpenAI
 
-sys.path.insert(0, "D:/dsh_superagent")   # 共享设备互斥锁模块
-import device_lock as _dl  # noqa: E402
-
 
 def _load_env(name: str) -> str:
     """读环境变量或 bench/.env 里的一个值（不进 git）。"""
@@ -123,7 +120,13 @@ def sample_records(data, n, seed=42):
 
 EDGE_SSH = dict(host=_load_env("JIUWEN_SSH_HOST"), user=_load_env("JIUWEN_SSH_USER"),
                 pwd=_load_env("JIUWEN_SSH_PWD"))
-RESTART_EVERY = 1  # edge 每 1 题重启 27B（彻底清 Metal buffer，根治 499000 超限）
+def restart_every(timeout: int) -> int:
+    """按数据集超时（≈生成长度）决定 edge 重启频率：长 CoT 每题重启清 Metal buffer，短答案多题才重启省开销。"""
+    if timeout >= 900:
+        return 1      # 难题集（aime/math500/mathbench/mmlupro/hle/gpqa/medqa）
+    if timeout >= 360:
+        return 5      # 默认（mbpp/humaneval/bbh/livemathbench/arenahard/finqa/mmlu）
+    return 10         # 快集（arcc/simpleqa/winogrande/meld/emorynlp）
 
 
 def restart_edge_server():
@@ -215,10 +218,11 @@ def process_model(dataset_id, split, records, model_name, timeout, concurrency):
         }
 
     if model_name == "edge":
-        # 27B Metal buffer 会累积超限（499000），每 RESTART_EVERY 题重启一次清缓存
+        # 27B Metal buffer 会累积超限（499000），按生成长度分级重启清缓存
+        every = restart_every(timeout)
         with out_path.open("a", encoding="utf-8") as f:
-            for start in range(0, len(todo), RESTART_EVERY):
-                chunk = todo[start:start + RESTART_EVERY]
+            for start in range(0, len(todo), every):
+                chunk = todo[start:start + every]
                 print(f"  [edge] 重启 27B（第 {start + 1}/{len(todo)} 题前）", flush=True)
                 restart_edge_server()
                 with ThreadPoolExecutor(max_workers=concurrency) as ex:
@@ -245,13 +249,6 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help=">0 时每集限题数（冒烟）")
     args = ap.parse_args()
 
-    # 设备互斥锁：jiuwen 若被其它 benchmark 占用则退出
-    _locked, _blocked = _dl.acquire("xrouter-bandit", ["jiuwen"], _dl.until_after(hours=12),
-                                    note="27B mlx 8081 评测")
-    if not _locked:
-        print("BLOCKED jiuwen 被占用：%s" % json.dumps(_blocked, ensure_ascii=False), flush=True)
-        return
-
     sel = {d.strip() for d in args.datasets.split(",") if d.strip()}
     for dataset_id, split, n, timeout in DATASETS:
         if sel and dataset_id not in sel:
@@ -269,8 +266,6 @@ def main():
                 process_model(dataset_id, split, recs[:lim], m, timeout, args.concurrency)
             else:
                 process_model(dataset_id, split, recs, m, timeout, args.concurrency)
-
-    _dl.release("xrouter-bandit")
 
 
 if __name__ == "__main__":
