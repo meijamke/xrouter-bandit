@@ -218,19 +218,29 @@ def process_model(dataset_id, split, records, model_name, timeout, concurrency):
         }
 
     if model_name == "edge":
-        # 27B Metal buffer 会累积超限（499000），按生成长度分级重启清缓存
+        # 27B Metal buffer 会累积超限（499000），按生成长度分级重启清缓存；
+        # 顺序执行：每个 case 确认成功再下一个；失败重试最多 5 次，5 次仍失败则跳过。
         every = restart_every(timeout)
         with out_path.open("a", encoding="utf-8") as f:
-            for start in range(0, len(todo), every):
-                chunk = todo[start:start + every]
-                print(f"  [edge] 重启 27B（第 {start + 1}/{len(todo)} 题前）", flush=True)
-                restart_edge_server()
-                with ThreadPoolExecutor(max_workers=concurrency) as ex:
-                    futs = [ex.submit(work, item) for item in chunk]
-                    for fut in as_completed(futs):
-                        i, row = fut.result()
-                        f.write(json.dumps(row, ensure_ascii=False) + "\n")
-                        f.flush()
+            for idx, item in enumerate(todo):
+                i, rec = item
+                if idx % every == 0:
+                    print(f"  [edge] 重启 27B（第 {idx + 1}/{len(todo)} 题前）", flush=True)
+                    restart_edge_server()
+                row = None
+                for attempt in range(5):
+                    _, row = work(item)
+                    if not row["timed_out"] and row["is_correct"] is not None:
+                        break  # 成功：模型出结果且判分成功
+                    if attempt < 4:
+                        print(f"  [edge] {dataset_id} idx={i} 第 {attempt + 1} 次失败，重启 27B 后重试…", flush=True)
+                        restart_edge_server()
+                row["attempts"] = attempt + 1
+                if row["timed_out"] or row["is_correct"] is None:
+                    row["skipped"] = True  # 5 次失败跳过
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                f.flush()
+                print(f"  [edge] {dataset_id} idx={i} {'成功' if not row.get('skipped') else '跳过（5 次失败）'}", flush=True)
     else:
         with out_path.open("a", encoding="utf-8") as f:
             with ThreadPoolExecutor(max_workers=concurrency) as ex:

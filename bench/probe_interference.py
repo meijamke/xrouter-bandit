@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """评测期间的干扰探测：每 5 分钟 SSH 2 台 Mac（jiuwen/synco），查负载 + 活跃进程，记录到 bench/logs/interference.md。
 
-用法：python probe_interference.py --hours 4   （自跑 4 小时后退出，配合评测 00:00→4:00）
+用法：python probe_interference.py --hours 6   （自跑 6 小时后退出，配合评测 周六日 00:00→6:00）
 """
 import argparse
 import os
