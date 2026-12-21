@@ -32,7 +32,7 @@ BENCH = Path(__file__).resolve().parent
 JUDGE_PROMPT = (
     "你是判分器。给定一道用户问题和一份模型回答，判断回答是否「正确、可用地」解答了该问题"
     "（日常问答/写作/代码等开放式问题按内容质量判断是否满足请求，不苛求格式）。"
-    "只输出一个 JSON 对象，格式 {\"is_correct\": true} 或 {\"is_correct\": false}，不要输出其它文字。\n\n"
+    "只输出一个 JSON 对象，格式 {{\"is_correct\": true}} 或 {{\"is_correct\": false}}，不要输出其它文字。\n\n"
     "[用户问题]\n{question}\n\n[模型回答]\n{answer}\n"
 )
 
@@ -57,10 +57,12 @@ def _clients():
         "edge": dict(base_url=_load_env("EDGE_BASE_URL"),
                      model="/Users/jiuwen/Models/Qwen3.8-27B-4bit", api_key="EMPTY"),
         "cloud": dict(base_url=_load_env("CLOUD_BASE_URL"),
-                      model="DeepSeek-V4.1-Flash-1017", api_key=_load_env("DEEPSEEK_FLASH_API_KEY")),
+                      model="DeepSeek-V4.1-Flash-1214", api_key=_load_env("DEEPSEEK_FLASH_API_KEY")),
     }
     out = {}
     for name, c in cfg.items():
+        if name == "edge" and os.environ.get("SCORE_USE_EDGE", "0") != "1":
+            continue  # 默认只用云侧单锚（避免与 edge 评测抢设备）；需要端侧锚时设 SCORE_USE_EDGE=1
         if not c["base_url"]:
             continue
         out[name] = (OpenAI(base_url=c["base_url"], api_key=c["api_key"], timeout=300), c["model"])

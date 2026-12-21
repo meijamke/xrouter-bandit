@@ -2,7 +2,7 @@
 """XRouterBanditBench 评测采集：端侧 jiuwen 27B + 云侧 DeepSeek-V4.1-Flash，20 数据集，断点续跑。
 
 - 端侧：见 bench/.env 的 EDGE_BASE_URL（jiuwen 27B）
-- 云侧：见 bench/.env 的 CLOUD_BASE_URL（DeepSeek-V4.1-Flash-1017）
+- 云侧：见 bench/.env 的 CLOUD_BASE_URL（DeepSeek-V4.1-Flash-1214）
 - 采样：慢集 100 / 其余 200（种子 42）作为「候选池」；逐数据集超时；并发 3；逐题落盘续跑
 - 缩减到 60-70 题：先用 `bench/edge_subsample.py` 按难度分层抽样出清单，
   再 `--subsample results/edge_subsample.json` 只跑清单内题目（端/云同题对齐）。
@@ -65,7 +65,7 @@ MODELS = {
     "edge": dict(base_url=_load_env("EDGE_BASE_URL"),
                  model="/Users/jiuwen/Models/Qwen3.8-27B-4bit", api_key="EMPTY"),
     "cloud": dict(base_url=_load_env("CLOUD_BASE_URL"),
-                  model="DeepSeek-V4.1-Flash-1017",
+                  model="DeepSeek-V4.1-Flash-1214",
                   api_key=_load_api_key()),
 }
 

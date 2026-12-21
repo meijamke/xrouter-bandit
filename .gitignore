@@ -21,6 +21,7 @@ probe_concurrency.py
 probe_hard_latency.py
 draw_compare.py
 eval_split.py
+bench/ollama_parallel_test.py
 docs/pareto_*.png
 docs/flow_compare*.png
 docs/_*.npy
