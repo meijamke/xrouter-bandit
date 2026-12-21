@@ -3,13 +3,16 @@
 
 - 端侧：见 bench/.env 的 EDGE_BASE_URL（jiuwen 27B）
 - 云侧：见 bench/.env 的 CLOUD_BASE_URL（DeepSeek-V4.1-Flash-1017）
-- 采样：慢集 100 / 其余 200（种子 42）；逐数据集超时；并发 3；逐题落盘续跑
+- 采样：慢集 100 / 其余 200（种子 42）作为「候选池」；逐数据集超时；并发 3；逐题落盘续跑
+- 缩减到 60-70 题：先用 `bench/edge_subsample.py` 按难度分层抽样出清单，
+  再 `--subsample results/edge_subsample.json` 只跑清单内题目（端/云同题对齐）。
 - timeout 单独标记（is_correct=None），不记入对错
 
 用法：
     python eval_collect.py --datasets medqa,hle,gpqa          # 指定数据集
     python eval_collect.py --limit 2                          # 每集限 2 题（冒烟）
     python eval_collect.py --concurrency 3
+    python eval_collect.py --subsample results/edge_subsample.json   # 只跑缩减后的 60-70 题
 """
 import argparse
 import json
@@ -66,7 +69,9 @@ MODELS = {
                   api_key=_load_api_key()),
 }
 
-# (dataset_id, split, 采样数, 超时秒) —— 慢集 100，其余 200
+# (dataset_id, split, 候选池大小 n, 超时秒) —— 慢集 100，其余 200。
+# n 是「候选池」大小（种子 42 固定抽取），不是最终评测题数；最终 60-70 题由
+# bench/edge_subsample.py 按难度分层抽样出清单，再用 --subsample 过滤到清单下标。
 DATASETS = [
     ("medqa", "test", 100, 1800),
     ("hle", "test", 100, 1500),
@@ -176,14 +181,33 @@ def load_done(path):
     return done
 
 
-def process_model(dataset_id, split, records, model_name, timeout, concurrency):
-    """对一批题目跑一个模型，逐题落盘（断点续跑）。"""
+def load_subsample(path):
+    """读 bench/edge_subsample.py 生成的缩减清单，返回 {dataset: [候选池下标升序]}。"""
+    p = Path(path)
+    if not p.exists():
+        return {}
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    out = {}
+    for ds, meta in raw.get("datasets", {}).items():
+        out[ds] = sorted(int(i) for i in meta.get("indices", []))
+    return out
+
+
+def process_model(dataset_id, split, records, model_name, timeout, concurrency, indices=None):
+    """对一批题目跑一个模型，逐题落盘（断点续跑）。
+
+    ``indices`` 是每题的候选池下标（缺省 0..len(records)-1）。带 ``--subsample`` 时传
+    缩减清单的候选池下标，保证结果里的 ``index`` 与缩减清单/难度锚保持一致（候选池位置，
+    而非过滤后的紧凑位置）。
+    """
     cfg = MODELS[model_name]
     client = OpenAI(base_url=cfg["base_url"], api_key=cfg["api_key"], timeout=timeout + 10)
     out_path = RESULTS / dataset_id / f"{model_name}.jsonl"
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if indices is None:
+        indices = list(range(len(records)))
     done = load_done(out_path)
-    todo = [(i, r) for i, r in enumerate(records) if i not in done]
+    todo = [(indices[k], r) for k, r in enumerate(records) if indices[k] not in done]
     if not todo:
         print(f"  [{model_name}] {dataset_id}/{split}: 已全部完成 ({len(records)} 题)", flush=True)
         return
@@ -257,8 +281,10 @@ def main():
     ap.add_argument("--datasets", default="", help="逗号分隔，缺省全部")
     ap.add_argument("--concurrency", type=int, default=3)
     ap.add_argument("--limit", type=int, default=0, help=">0 时每集限题数（冒烟）")
+    ap.add_argument("--subsample", default="", help="缩减清单 edge_subsample.json；给定则只跑清单内题目")
     args = ap.parse_args()
 
+    subsample = load_subsample(args.subsample) if args.subsample else {}
     sel = {d.strip() for d in args.datasets.split(",") if d.strip()}
     for dataset_id, split, n, timeout in DATASETS:
         if sel and dataset_id not in sel:
@@ -267,15 +293,26 @@ def main():
         evaluator = EvaluatorFactory().get_evaluator(dataset_id)
         data = evaluator.load_data(split)
         recs = sample_records(data, n)
+        indices = list(range(len(recs)))
+        if dataset_id in subsample:
+            keep = set(subsample[dataset_id])
+            before = len(recs)
+            pairs = [(i, r) for i, r in enumerate(recs) if i in keep]
+            indices = [i for i, _ in pairs]
+            recs = [r for _, r in pairs]
+            print(f"  应用缩减清单：{before} → {len(recs)} 题", flush=True)
         if args.limit > 0:
+            indices = indices[:args.limit]
             recs = recs[:args.limit]
         print(f"  载入 {len(recs)} 题", flush=True)
         for m in ("edge", "cloud"):
             if m == "edge":
                 lim = EDGE_LIMIT.get(dataset_id, len(recs))
-                process_model(dataset_id, split, recs[:lim], m, timeout, args.concurrency)
+                if args.subsample:
+                    lim = len(recs)  # 清单已对齐端/云，不再额外减端侧
+                process_model(dataset_id, split, recs[:lim], m, timeout, args.concurrency, indices[:lim])
             else:
-                process_model(dataset_id, split, recs, m, timeout, args.concurrency)
+                process_model(dataset_id, split, recs, m, timeout, args.concurrency, indices)
 
 
 if __name__ == "__main__":
