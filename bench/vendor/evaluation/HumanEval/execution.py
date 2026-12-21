@@ -153,6 +153,13 @@ def run_solution(solution):
         chdir = os.chdir
 
         try:
+            # Windows: a fresh subprocess imports numpy for the first time here, and
+            # numpy's import calls os.putenv. reliability_guard() sets os.putenv = None,
+            # so numpy must be imported before the guard disables it.
+            try:
+                import numpy  # noqa: F401
+            except Exception:
+                pass
             # Disable functionalities that can make destructive changes to the test.
             reliability_guard()
 
