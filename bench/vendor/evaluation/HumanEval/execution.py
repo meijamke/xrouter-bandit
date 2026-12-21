@@ -1,14 +1,7 @@
-import io
-import os
+import sys
+import subprocess
 
-import signal
-import tempfile
-import platform
-import contextlib
-import faulthandler
-import multiprocessing
-
-from typing import Optional, Callable, Dict
+from typing import Dict
 
 
 # WARNING
@@ -16,121 +9,29 @@ from typing import Optional, Callable, Dict
 # it is highly unlikely that model-generated code will do something overtly
 # malicious in response to this test suite, model-generated code may act
 # destructively due to a lack of model capability or alignment.
-# Users are strongly encouraged to sandbox this evaluation suite so that it 
-# does not perform destructive actions on their host or network. For more 
+# Users are strongly encouraged to sandbox this evaluation suite so that it
+# does not perform destructive actions on their host or network. For more
 # information on how OpenAI sandboxes its code, see the accompanying paper.
-# Once you have read this disclaimer and taken appropriate precautions, 
+# Once you have read this disclaimer and taken appropriate precautions,
 # uncomment the 58 line and proceed at your own risk
 
-def unsafe_execute(result: list, solution: str, time_out: float):
-
-    with create_tempdir():
-
-        # These system calls are needed when cleaning up tempdir.
-        import os
-        import shutil
-        rmtree = shutil.rmtree
-        rmdir = os.rmdir
-        chdir = os.chdir
-
-        # Disable functionalities that can make destructive changes to the test.
-        reliability_guard()
-
-        # Construct the check program and run it.
-        check_program = solution
-
-        try:
-            exec_globals = {}
-            with swallow_io():
-                with time_limit(time_out):
-                    exec(check_program, exec_globals)
-            result.append("passed")
-        except TimeoutException:
-            result.append("timed out")
-        except BaseException as e:
-            result.append(f"failed: {e}")
-
-        # Needed for cleaning up.
-        shutil.rmtree = rmtree
-        os.rmdir = rmdir
-        os.chdir = chdir
-            
-def check_correctness(task_id: int,
-                      completion_id: int,
-                      solution: str,
-                      time_out: float,
-                      ) -> Dict:
-    """
-    Evaluates the functional correctness of a completion by running the test
-    suite provided in the problem. 
-
-    :param completion_id: an optional completion ID so we can match
-        the results later even if execution finishes asynchronously.
-    """
-
-    manager = multiprocessing.Manager()
-    result = manager.list()
-
-    p = multiprocessing.Process(
-        target=unsafe_execute,
-        args=(
-            result,
-            solution,
-            time_out
-        )
-    )
-    p.start()
-    p.join(timeout=time_out + 1)
-    if p.is_alive():
-        p.kill()
-
-    if not result:
-        result.append("timed out")
-
-    return dict(
-        task_id = task_id,
-        completion_id = completion_id,
-        passed = result[0] == "passed",
-        result = result[0],
-        solution = solution
-    )
-
-
-@contextlib.contextmanager
-def time_limit(seconds: float):
-    def signal_handler(signum, frame):
-        raise TimeoutException("Timed out!")
-    signal.setitimer(signal.ITIMER_REAL, seconds)
-    signal.signal(signal.SIGALRM, signal_handler)
-    try:
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-
-
-@contextlib.contextmanager
-def swallow_io():
-    stream = WriteOnlyStringIO()
-    with contextlib.redirect_stdout(stream):
-        with contextlib.redirect_stderr(stream):
-            with redirect_stdin(stream):
-                yield
-
-
-@contextlib.contextmanager
-def create_tempdir():
-    with tempfile.TemporaryDirectory() as dirname:
-        with chdir(dirname):
-            yield dirname
-
-
-class TimeoutException(Exception):
-    pass
+# The model-generated program is run in a separate subprocess so that the
+# timeout can be enforced portably via subprocess.run(timeout=...). The
+# previous implementation used multiprocessing.Process plus the UNIX-only
+# signal.setitimer/signal.SIGALRM, which raised AttributeError on Windows and
+# made every sample score as incorrect there.
+_WORKER_SOURCE = r'''
+import sys
+import io
+import os
+import tempfile
+import contextlib
+import faulthandler
+import platform
 
 
 class WriteOnlyStringIO(io.StringIO):
-    """ StringIO that throws an exception when it's read from """
-
+    # StringIO that throws an exception when it is read from.
     def read(self, *args, **kwargs):
         raise IOError
 
@@ -141,12 +42,20 @@ class WriteOnlyStringIO(io.StringIO):
         raise IOError
 
     def readable(self, *args, **kwargs):
-        """ Returns True if the IO object can be read. """
         return False
 
 
 class redirect_stdin(contextlib._RedirectStream):  # type: ignore
-    _stream = 'stdin'
+    _stream = "stdin"
+
+
+@contextlib.contextmanager
+def swallow_io():
+    stream = WriteOnlyStringIO()
+    with contextlib.redirect_stdout(stream):
+        with contextlib.redirect_stderr(stream):
+            with redirect_stdin(stream):
+                yield
 
 
 @contextlib.contextmanager
@@ -164,24 +73,22 @@ def chdir(root):
         os.chdir(cwd)
 
 
-def reliability_guard(maximum_memory_bytes: Optional[int] = None):
-    """
-    This disables various destructive functions and prevents the generated code
-    from interfering with the test (e.g. fork bomb, killing other processes,
-    removing filesystem files, etc.)
+@contextlib.contextmanager
+def create_tempdir():
+    with tempfile.TemporaryDirectory() as dirname:
+        with chdir(dirname):
+            yield dirname
 
-    WARNING
-    This function is NOT a security sandbox. Untrusted code, including, model-
-    generated code, should not be blindly executed outside of one. See the 
-    Codex paper for more information about OpenAI's code sandbox, and proceed
-    with caution.
-    """
 
+def reliability_guard(maximum_memory_bytes=None):
+    # Disables various destructive functions and prevents the generated code
+    # from interfering with the test (fork bomb, killing processes, removing
+    # files, etc.). This is NOT a security sandbox.
     if maximum_memory_bytes is not None:
         import resource
         resource.setrlimit(resource.RLIMIT_AS, (maximum_memory_bytes, maximum_memory_bytes))
         resource.setrlimit(resource.RLIMIT_DATA, (maximum_memory_bytes, maximum_memory_bytes))
-        if not platform.uname().system == 'Darwin':
+        if not platform.uname().system == "Darwin":
             resource.setrlimit(resource.RLIMIT_STACK, (maximum_memory_bytes, maximum_memory_bytes))
 
     faulthandler.disable()
@@ -189,9 +96,9 @@ def reliability_guard(maximum_memory_bytes: Optional[int] = None):
     import builtins
     builtins.exit = None
     builtins.quit = None
+    builtins.help = None
 
-    import os
-    os.environ['OMP_NUM_THREADS'] = '1'
+    os.environ["OMP_NUM_THREADS"] = "1"
 
     os.kill = None
     os.system = None
@@ -229,11 +136,93 @@ def reliability_guard(maximum_memory_bytes: Optional[int] = None):
     import subprocess
     subprocess.Popen = None  # type: ignore
 
-    __builtins__['help'] = None
+    sys.modules["ipdb"] = None
+    sys.modules["joblib"] = None
+    sys.modules["resource"] = None
+    sys.modules["psutil"] = None
+    sys.modules["tkinter"] = None
 
-    import sys
-    sys.modules['ipdb'] = None
-    sys.modules['joblib'] = None
-    sys.modules['resource'] = None
-    sys.modules['psutil'] = None
-    sys.modules['tkinter'] = None
+
+def run_solution(solution):
+    with create_tempdir():
+        # These system calls are needed when cleaning up tempdir.
+        import os
+        import shutil
+        rmtree = shutil.rmtree
+        rmdir = os.rmdir
+        chdir = os.chdir
+
+        try:
+            # Disable functionalities that can make destructive changes to the test.
+            reliability_guard()
+
+            try:
+                exec_globals = {}
+                with swallow_io():
+                    exec(solution, exec_globals)
+                result = "passed"
+            except BaseException as e:
+                result = "failed: {0}".format(e)
+        finally:
+            # Needed for cleaning up.
+            shutil.rmtree = rmtree
+            os.rmdir = rmdir
+            os.chdir = chdir
+
+    return result
+
+
+def main():
+    try:
+        solution = sys.stdin.buffer.read().decode("utf-8")
+        result = run_solution(solution)
+    except BaseException as e:
+        result = "failed: {0}".format(e)
+    sys.stdout.buffer.write((result + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def check_correctness(task_id: int,
+                      completion_id: int,
+                      solution: str,
+                      time_out: float,
+                      ) -> Dict:
+    """
+    Evaluates the functional correctness of a completion by running the test
+    suite provided in the problem.
+
+    :param completion_id: an optional completion ID so we can match
+        the results later even if execution finishes asynchronously.
+    """
+
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", _WORKER_SOURCE],
+            input=solution,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=time_out,
+        )
+        result = (proc.stdout or "").strip()
+        if not result:
+            stderr = (proc.stderr or "").strip()
+            if stderr:
+                result = stderr.splitlines()[-1]
+            else:
+                result = "failed: worker exited with code {0}".format(proc.returncode)
+    except subprocess.TimeoutExpired:
+        result = "timed out"
+
+    return dict(
+        task_id=task_id,
+        completion_id=completion_id,
+        passed=result == "passed",
+        result=result,
+        solution=solution
+    )
