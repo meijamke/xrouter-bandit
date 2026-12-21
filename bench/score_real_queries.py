@@ -136,15 +136,23 @@ def main():
 
     def work(item):
         i, qid_, q = item
-        rate = score_one(clients, judge, q, args.samples)
-        return i, {"id": qid_, "rate": rate}
+        try:
+            rate = score_one(clients, judge, q, args.samples)
+            return i, {"id": qid_, "rate": rate}
+        except Exception as e:  # 单条 query 失败（如内容审核 400）不应拖垮整批
+            return i, {"id": qid_, "rate": None, "error": f"{type(e).__name__}: {str(e)[:200]}"}
 
     with ThreadPoolExecutor(max_workers=args.concurrency) as ex:
         futs = [ex.submit(work, (i, questions[i][0], questions[i][1])) for i in range(len(questions))]
         for fut in as_completed(futs):
             i, rec = fut.result()
-            rec["tier"] = correctness_to_tier(rec["rate"])
             rec["prompt"] = questions[i][1][:4000]
+            if rec.get("rate") is None:
+                rec["tier"] = None
+                rows[i] = rec
+                print(f"  [{i + 1}/{len(questions)}] SKIP ({rec.get('error')})", flush=True)
+                continue
+            rec["tier"] = correctness_to_tier(rec["rate"])
             rows[i] = rec
             print(f"  [{i + 1}/{len(questions)}] rate={rec['rate']:.2f} tier={rec['tier']}", flush=True)
 
@@ -152,8 +160,9 @@ def main():
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    dist = tier_distribution(r["tier"] for r in rows)
-    print(f"\n真实 query 难度分布（n={len(rows)}）: {fmt_distribution(dist)}")
+    ok_rows = [r for r in rows if r.get("tier") is not None]
+    dist = tier_distribution(r["tier"] for r in ok_rows)
+    print(f"\n真实 query 难度分布（n={len(ok_rows)} 成功，{len(rows) - len(ok_rows)} 条失败跳过）: {fmt_distribution(dist)}")
     if args.summary:
         Path(args.summary).write_text(json.dumps(dist, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"分布已写入 {args.summary}")
