@@ -103,7 +103,7 @@ def score_one(clients, judge, question, samples):
 
 def load_queries(path: Path):
     out = []
-    for i, ln in enumerate(Path(path).read_text(encoding="utf-8").splitlines()):
+    for i, ln in enumerate(Path(path).read_text(encoding="utf-8").split("\n")):
         ln = ln.strip()
         if not ln:
             continue
