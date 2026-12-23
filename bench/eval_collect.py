@@ -25,6 +25,11 @@ from pathlib import Path
 import numpy as np
 from openai import OpenAI
 
+_BENCH_DIR = Path(__file__).resolve().parent
+if str(_BENCH_DIR) not in sys.path:
+    sys.path.insert(0, str(_BENCH_DIR))
+from logprobs import logprobs_to_list  # noqa: E402
+
 
 def _load_env(name: str) -> str:
     """读环境变量或 bench/.env 里的一个值（不进 git）。"""
@@ -154,19 +159,27 @@ def restart_edge_server():
             time.sleep(600)
 
 
-def run_once(client, model, prompt, timeout):
-    """返回 (output, latency, timed_out, prompt_tokens, completion_tokens)。超时/异常→timed_out。"""
+def run_once(client, model, prompt, timeout, want_logprobs=False):
+    """返回 (output, latency, timed_out, prompt_tokens, completion_tokens, logprobs)。
+
+    超时/异常→timed_out；want_logprobs=True 时带 top-5 token logprobs（只对端侧用）。
+    """
     t0 = time.time()
     try:
+        extra = {}
+        if want_logprobs:
+            extra["logprobs"] = True
+            extra["top_logprobs"] = 5
         r = client.chat.completions.create(
             model=model, messages=[{"role": "user", "content": prompt}],
-            max_tokens=8192, timeout=timeout)
+            max_tokens=8192, timeout=timeout, **extra)
         u = r.usage
         pt = int(u.prompt_tokens) if u else 0
         ct = int(u.completion_tokens) if u else 0
-        return r.choices[0].message.content or "", time.time() - t0, False, pt, ct
+        lp = logprobs_to_list(getattr(r.choices[0], "logprobs", None)) if want_logprobs else None
+        return r.choices[0].message.content or "", time.time() - t0, False, pt, ct, lp
     except Exception as e:
-        return f"__ERROR__: {type(e).__name__} {str(e)[:120]}", time.time() - t0, True, 0, 0
+        return f"__ERROR__: {type(e).__name__} {str(e)[:120]}", time.time() - t0, True, 0, 0, None
 
 
 def load_done(path):
@@ -218,7 +231,8 @@ def process_model(dataset_id, split, records, model_name, timeout, concurrency, 
     def work(item):
         i, rec = item
         prompt = rec.get("prompt") or rec.get("formatted_prompt") or rec.get("origin_query", "")
-        output, lat, timed_out, pt, ct = run_once(client, cfg["model"], prompt, timeout)
+        output, lat, timed_out, pt, ct, lp = run_once(
+            client, cfg["model"], prompt, timeout, want_logprobs=(model_name == "edge"))
         is_correct = None
         prediction = ground_truth = ""
         if not timed_out:
@@ -231,7 +245,7 @@ def process_model(dataset_id, split, records, model_name, timeout, concurrency, 
             except Exception as e:
                 is_correct = None
                 prediction = f"__judge_error__: {e}"
-        return i, {
+        row = {
             "index": i, "dataset": dataset_id, "model": model_name,
             "prompt": prompt[:8000],
             "origin_query": str(rec.get("origin_query", ""))[:4000],
@@ -240,6 +254,9 @@ def process_model(dataset_id, split, records, model_name, timeout, concurrency, 
             "latency_seconds": round(lat, 2), "timed_out": timed_out,
             "prompt_tokens": pt, "completion_tokens": ct,
         }
+        if lp is not None:
+            row["logprobs"] = lp
+        return i, row
 
     if model_name == "edge":
         # 27B Metal buffer 会累积超限（499000），按生成长度分级重启清缓存；
