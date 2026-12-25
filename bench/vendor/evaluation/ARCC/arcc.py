@@ -98,13 +98,25 @@ class ARCCEvaluator(BaseEvaluator):
     
     def extract_raw_answer(self, raw_data: str) -> str:
         return self.extract_normal_answer(text=raw_data, answer_pattern=ANSWER_PATTERN)
+
+    @staticmethod
+    def _norm_answer(a) -> str:
+        """把 answerKey 的数字选项序号（1-5）归一化成字母；并大小写统一。
+
+        已知 ARCC 少量样本 answerKey 是数字（如 '2','4'）而模型答的是字母，
+        直接字符串比较会把正确回答判错（WO-4 复核发现）。
+        """
+        s = str(a).strip().upper()
+        if s.isdigit() and 1 <= int(s) <= 5:
+            return "ABCDE"[int(s) - 1]
+        return s
     
     def evaluate(self, data, output_text, **kwargs):
-        answer = data['answer']
+        answer = self._norm_answer(data['answer'])
         
         prediction = self.extract_raw_answer(raw_data=output_text)
         
-        is_correct = answer == prediction
+        is_correct = answer == self._norm_answer(prediction)
         
         return {
             "prediction": prediction,
