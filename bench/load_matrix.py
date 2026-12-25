@@ -64,6 +64,46 @@ def load_xbb(results_root):
     return AnswerMatrix(queries), dict(timeout_stat)
 
 
+def _is_valid(d):
+    """有效判定：is_correct ∈ {0.0, 1.0}（truncated/timed_out/skipped 都不算）。"""
+    v = d.get("is_correct")
+    return (v is not None) and (v == 0.0 or v == 1.0)
+
+
+def load_xbb_valid(results_root):
+    """WO-3 口径：只收两侧都是有效判定的题；未知/截断/超时单独计数进 stats。
+
+    返回 (AnswerMatrix, stats)。stats：unknown / truncated / timeout。
+    ``load_xbb`` 旧口径（None→0）保留兼容，不做改动。
+    """
+    results_root = Path(results_root)
+    queries = []
+    stats = Counter()
+    for ds_dir in sorted(results_root.iterdir()):
+        if not ds_dir.is_dir():
+            continue
+        edge = _load(ds_dir / "edge.jsonl")
+        cloud = _load(ds_dir / "cloud.jsonl")
+        for idx in sorted(set(edge) & set(cloud)):
+            e, c = edge[idx], cloud[idx]
+            if not (_is_valid(e) and _is_valid(c)):
+                stats["unknown"] += 1
+                if e.get("truncated") or c.get("truncated"):
+                    stats["truncated"] += 1
+                if e.get("timed_out") or c.get("timed_out"):
+                    stats["timeout"] += 1
+                continue
+            prompt = e.get("prompt") or c.get("prompt") or e.get("origin_query", "")
+            oq = e.get("origin_query") or c.get("origin_query") or prompt
+            queries.append(Query(
+                key=(ds_dir.name, idx), dataset=ds_dir.name, index=idx,
+                prompt=prompt, origin_query=oq,
+                edge=Outcome(_quality(e), 0.0),
+                cloud=Outcome(_quality(c), _cloud_cost(c)),
+            ))
+    return AnswerMatrix(queries), dict(stats)
+
+
 if __name__ == "__main__":
     matrix, ts = load_xbb(Path(__file__).resolve().parent / "results")
     print(f"载入 {len(matrix)} 题")
