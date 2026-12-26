@@ -22,3 +22,17 @@
 - 脚本 `bench/rerun_truncated_edge.py` 已就绪（`max_tokens=16384`，沿用 `restart_every` / `restart_edge_server`）。
 - 等 12-26（周六）00:00 起的真机排程（先探测空闲 → 清理 → 部署 27B → chat 验证 → 运行）。
 - 之后做 WO-3（outcome 重算）与 WO-4/5。
+
+
+## 补记：云侧多轮加大 max_tokens（2026-12-26）
+
+- 16384 首次重跑后仍有 26 条 truncated（hle 19, aime 3, gpqa 2, finqa 1, mbpp 1）。
+- **32768**（26 条）：11 对 / 9 错 / 6 仍截断（全为 hle 34,59,81,83,95,97）。
+- **65536**（6 条）：3 对 / 2 错 / **1 仍截断（hle 97）**。
+- **131072**（hle 97，1 条）：HLE timeout（1500s，等 3243s 超时返回），无结果 → 保持 	runcated:true / is_correct:null。
+- 累计：原 92 条云截断中，**91 条已得有效判定（54 对 / 37 错），1 条 unknown**；云侧 is_correct=None 从 92 → 26 → 6 → 1。
+- 备份：pre_cloud_round2_merge_20261226_122101、pre_cloud_round3_merge_20261226_123800；日志：
+erun_cloud_round2.jsonl / 
+ound3 / 
+ound4。
+- 结论：**加大 max_tokens 确实能回收大部分**（92→91），hle 97 是唯一残留，先记为 unknown（不进分母）。
