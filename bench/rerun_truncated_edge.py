@@ -20,6 +20,8 @@ AUDIT = BENCH / 'logs' / 'truncation_audit'
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--max-tokens', type=int, default=16384)
+    ap.add_argument('--timeout-multiplier', type=float, default=1.0,
+                    help='把 DATASETS 的 timeout 乘以该系数（max_tokens 从 8192→16384 时用 2）')
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--out', default=str(AUDIT / 'rerun_edge.jsonl'))
     args = ap.parse_args()
@@ -57,6 +59,7 @@ def main():
         if args.limit:
             idxs = idxs[:args.limit]
         _, split, n, timeout = meta[ds]
+        timeout = max(1, int(timeout * args.timeout_multiplier))
         ev = EvaluatorFactory().get_evaluator(ds)
         recs = ec.sample_records(ev.load_data(split), n)
         every = ec.restart_every(timeout)
