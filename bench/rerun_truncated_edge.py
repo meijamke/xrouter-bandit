@@ -22,6 +22,8 @@ def main():
     ap.add_argument('--max-tokens', type=int, default=16384)
     ap.add_argument('--timeout-multiplier', type=float, default=1.0,
                     help='把 DATASETS 的 timeout 乘以该系数（max_tokens 从 8192→16384 时用 2）')
+    ap.add_argument('--datasets', default='', help='逗号分隔，只跑这些 datasets（缺省全部）')
+    ap.add_argument('--max-attempts', type=int, default=5, help='单题最多尝试次数')
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--out', default=str(AUDIT / 'rerun_edge.jsonl'))
     args = ap.parse_args()
@@ -39,6 +41,9 @@ def main():
         sel = sorted(i for i in idx & set(rows) if rows[i].get('truncated') and rows[i].get('is_correct') is None)
         if sel:
             todo[ds] = sel
+    if args.datasets:
+        keep = {d.strip() for d in args.datasets.split(',') if d.strip()}
+        todo = {k: v for k, v in todo.items() if k in keep}
 
     outp = Path(args.out)
     done = set()
@@ -46,8 +51,7 @@ def main():
         for l in outp.read_text(encoding='utf-8').splitlines():
             if l.strip():
                 r = json.loads(l)
-                if r.get('ok'):
-                    done.add((r['dataset'], r['index']))
+                done.add((r['dataset'], r['index']))
     print('todo', {k: len(v) for k, v in todo.items()}, 'total', sum(map(len, todo.values())), 'done', len(done), flush=True)
 
     client = OpenAI(base_url=ec.MODELS['edge']['base_url'], api_key='EMPTY', timeout=2400)
@@ -70,14 +74,15 @@ def main():
             rec = recs[i]
             prompt = rec.get('prompt') or rec.get('formatted_prompt') or rec.get('origin_query', '')
             row = None
-            for attempt in range(5):
+            for attempt in range(args.max_attempts):
                 res = ec.run_once(client, ec.MODELS['edge']['model'], prompt, timeout,
                                   want_logprobs=False, max_tokens=args.max_tokens)
                 if res.timed_out:
-                    if attempt < 4:
+                    if attempt < args.max_attempts - 1:
                         ec.restart_edge_server()
                         continue
-                    row = {'dataset': ds, 'index': i, 'ok': False, 'error': 'timed_out'}
+                    row = {'dataset': ds, 'index': i, 'ok': False, 'error': 'timed_out',
+                           'attempts': attempt + 1}
                     break
                 is_correct = None
                 pred = gt = ''
@@ -94,7 +99,7 @@ def main():
                        'latency_seconds': round(res.latency, 2),
                        'reasoning_chars': len(str(res.reasoning_content)) if res.reasoning_content is not None else None,
                        'attempts': attempt + 1}
-                if not (is_correct is None and not res.truncated) or attempt == 4:
+                if not (is_correct is None and not res.truncated) or attempt == args.max_attempts - 1:
                     break
                 ec.restart_edge_server()
             with outp.open('a', encoding='utf-8') as f:
