@@ -24,6 +24,8 @@ def main():
                     help='把 DATASETS 的 timeout 乘以该系数（max_tokens 从 8192→16384 时用 2）')
     ap.add_argument('--datasets', default='', help='逗号分隔，只跑这些 datasets（缺省全部）')
     ap.add_argument('--max-attempts', type=int, default=5, help='单题最多尝试次数')
+    ap.add_argument('--adaptive-max-tokens', action='store_true',
+                    help='按该行旧 completion_tokens*2 设置 max_tokens（4096→8192，8192→16384）')
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--out', default=str(AUDIT / 'rerun_edge.jsonl'))
     args = ap.parse_args()
@@ -31,6 +33,7 @@ def main():
     man = json.loads((ROOT / 'edge_subsample.json').read_text(encoding='utf-8'))['datasets']
     meta = {d[0]: d for d in ec.DATASETS}
     todo = {}
+    old_ct = {}
     for ds, m in man.items():
         idx = set(m['indices'])
         rows = {}
@@ -41,9 +44,11 @@ def main():
         sel = sorted(i for i in idx & set(rows) if rows[i].get('truncated') and rows[i].get('is_correct') is None)
         if sel:
             todo[ds] = sel
+            for i in sel:
+                old_ct[(ds, i)] = int(rows[i].get('completion_tokens') or 8192)
     if args.datasets:
-        keep = {d.strip() for d in args.datasets.split(',') if d.strip()}
-        todo = {k: v for k, v in todo.items() if k in keep}
+        keep = [d.strip() for d in args.datasets.split(',') if d.strip()]
+        todo = {d: todo[d] for d in keep if d in todo}
 
     outp = Path(args.out)
     done = set()
@@ -73,10 +78,11 @@ def main():
                 ec.restart_edge_server()
             rec = recs[i]
             prompt = rec.get('prompt') or rec.get('formatted_prompt') or rec.get('origin_query', '')
+            mt = old_ct.get((ds, i), 8192) * 2 if args.adaptive_max_tokens else args.max_tokens
             row = None
             for attempt in range(args.max_attempts):
                 res = ec.run_once(client, ec.MODELS['edge']['model'], prompt, timeout,
-                                  want_logprobs=False, max_tokens=args.max_tokens)
+                                  want_logprobs=False, max_tokens=mt)
                 if res.timed_out:
                     if attempt < args.max_attempts - 1:
                         ec.restart_edge_server()
